@@ -1,0 +1,1390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Pickup Spot - E-Commerce (Local)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles for aesthetic enhancements */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fb;
+        }
+        .product-card, .cart-summary, .checkout-section, .owner-panel {
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+        }
+        .main-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 2rem;
+        }
+        @media (min-width: 1024px) {
+            .main-grid {
+                grid-template-columns: 2fr 1fr; /* Products on left, Cart/Checkout on right */
+            }
+        }
+        .btn-primary {
+            transition: all 0.15s ease-in-out;
+        }
+        .btn-primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 10px rgba(79, 70, 229, 0.4);
+        }
+        #image-preview {
+            max-height: 150px;
+            object-fit: contain;
+            border-radius: 8px;
+            margin-top: 8px;
+            border: 1px solid #e5e7eb;
+        }
+        /* Custom height for order list */
+        .order-list-container {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        /* Styles for the Zoom Viewer */
+        .zoom-image-container {
+            overflow: hidden;
+            cursor: zoom-in;
+            background-color: #000;
+        }
+        .zoom-image-container img {
+            transition: transform 0.2s ease-out;
+            transform-origin: 0% 0%;
+        }
+    </style>
+    
+    <script type="module">
+        // --- Configuration & Global State ---
+        
+        const OWNER_PASSWORD = 'admin123';
+        const EXPRESS_PRICE = 32.00;
+        const STANDARD_PRICE = 28.00;
+        
+        const LS_USER_ID = 'ecommApp_userId';
+        const LS_PRODUCTS = 'ecommApp_products';
+        const LS_LOCATIONS = 'ecommApp_locations';
+        const LS_ORDERS = 'ecommApp_orders';
+        
+        let userId = null;
+        let isOwnerMode = false;
+        let PRODUCTS = [];
+        let LOCATIONS = [];
+        let ALL_ORDERS = [];
+        let CART = {};
+        let totalQuantity = 0;
+        let selectedLocationId = 'wcc';
+        // currentBase64Images will now hold an array of base64 strings
+        let currentBase64Images = []; 
+        let currentEditingOrderId = null;
+
+        // --- Default Seed Data ---
+
+        // Imgur links remain as placeholders for visibility check
+        const IMAGE_NAVY = 'https://i.imgur.com/0z1EJfp.jpeg';
+        const IMAGE_BABYBLUE = 'https://i.imgur.com/0kTIWA8.jpeg';
+        const IMAGE_HOTPINK = 'https://i.imgur.com/5ZpUmfy.jpeg';
+        // Placeholder images for multi-image logic
+        const IMAGE_NAVY_2 = 'https://i.imgur.com/vHqB3qW.jpeg';
+        const IMAGE_NAVY_3 = 'https://i.imgur.com/pYxR5Z9.jpeg';
+        
+        // Updated check to see if any image URL in the array is a default URL
+        const isDefaultImageUrl = (urlArray) => urlArray.some(url => [IMAGE_NAVY, IMAGE_BABYBLUE, IMAGE_HOTPINK].includes(url));
+
+        // Note: base64Image is now an ARRAY of images
+        const INITIAL_PRODUCTS_SEED = [
+            { id: 'pants-hotpink-express', name: 'Hot Pink Cargo Pants (Express 12 days)', price: EXPRESS_PRICE, description: 'Vibrant hot pink terry pants available for fast (12 days) pickup.', sizes: ['S', 'M', 'L'], base64Images: [IMAGE_HOTPINK] },
+            { id: 'pants-hotpink-standard', name: 'Hot Pink Cargo Pants (Preorder 30 days)', price: STANDARD_PRICE, description: 'Vibrant hot pink terry pants available at a discount for standard (30 days) preorder pickup.', sizes: ['S', 'M', 'L'], base64Images: [IMAGE_HOTPINK] },
+            { id: 'pants-babyblue-express', name: 'Baby Blue Cargo Pants (Express 12 days)', price: EXPRESS_PRICE, description: 'Light baby blue terry pants available for fast (12 days) pickup.', sizes: ['S', 'M', 'L'], base64Images: [IMAGE_BABYBLUE] },
+            { id: 'pants-babyblue-standard', name: 'Baby Blue Cargo Pants (Preorder 30 days)', price: STANDARD_PRICE, description: 'Light baby blue terry pants available at a discount for standard (30 days) preorder pickup.', sizes: ['S', 'M', 'L'], base64Images: [IMAGE_BABYBLUE] },
+            { id: 'pants-navy-express', name: 'Navy Cargo Pants (Express 12 days)', price: EXPRESS_PRICE, description: 'Deep navy blue terry pants available for fast (12 days) pickup.', sizes: ['S', 'M', 'L'], base64Images: [IMAGE_NAVY, IMAGE_NAVY_2, IMAGE_NAVY_3] },
+            { id: 'pants-navy-standard', name: 'Navy Cargo Pants (Preorder 30 days)', price: STANDARD_PRICE, description: 'Deep navy blue terry pants available at a discount for standard (30 days) preorder pickup.', sizes: ['S', 'M', 'L'], base64Images: [IMAGE_NAVY] },
+        ];
+
+        const LOCATION_SEED = [
+            { id: 'wcc', name: 'WCC', address: 'WCC gym' },
+        ];
+
+        // --- Local Storage Helpers ---
+
+        /** Generates a random unique ID */
+        const getUniqueId = () => crypto.randomUUID();
+
+        /** Loads data from local storage, returns parsed array or default. */
+        function loadData(key, defaultData = []) {
+            const data = localStorage.getItem(key);
+            if (data) {
+                try {
+                    return JSON.parse(data);
+                } catch (e) {
+                    console.error(`Error parsing data for ${key}:`, e);
+                    return defaultData;
+                }
+            }
+            return defaultData;
+        }
+
+        /** Saves data to local storage. */
+        function saveData(key, data) {
+            localStorage.setItem(key, JSON.stringify(data));
+        }
+        
+        /** Finds an item in a storage key by ID, updates it, and saves. */
+        function findAndUpdateData(storageKey, id, updateObject) {
+            const data = loadData(storageKey);
+            const index = data.findIndex(item => item.id === id);
+            
+            if (index > -1) {
+                data[index] = { ...data[index], ...updateObject };
+            } else {
+                // If it's a new item, add it (only used for products/orders)
+                if (storageKey === LS_PRODUCTS) {
+                    data.push({ id, ...updateObject });
+                }
+            }
+            saveData(storageKey, data);
+            return data;
+        }
+
+        /** Finds an item in a storage key by ID, deletes it, and saves. */
+        function findAndDeleteData(storageKey, id) {
+            let data = loadData(storageKey);
+            data = data.filter(item => item.id !== id);
+            saveData(storageKey, data);
+            return data;
+        }
+
+        // --- CORE CART FUNCTIONS ---
+
+        /** Gets the current price of a product from the PRODUCTS array. */
+        function getEffectivePrice(productId) {
+            const product = PRODUCTS.find(p => p.id === productId);
+            return product ? product.price : 0.00;
+        }
+
+        /** * Adds a product and selected size to the cart, or increments quantity if it exists.
+         */
+        window.addToCart = function(productId) {
+            const sizeSelect = document.getElementById(`size-select-${productId}`);
+            const selectedSize = sizeSelect.value;
+
+            if (!selectedSize) {
+                showMessage('Please select a size first!', 'text-red-600', 3000);
+                return;
+            }
+            
+            const product = PRODUCTS.find(p => p.id === productId);
+
+            if (!product) {
+                showMessage('Product not found!', 'text-red-600', 3000);
+                return;
+            }
+
+            const cartKey = `${productId}_${selectedSize}`;
+
+            if (CART[cartKey]) {
+                CART[cartKey].quantity += 1;
+            } else {
+                CART[cartKey] = {
+                    productId: productId,
+                    name: product.name,
+                    price: product.price,
+                    size: selectedSize,
+                    quantity: 1,
+                };
+            }
+
+            totalQuantity++;
+            updateCartUI();
+            showMessage(`${product.name} (Size ${selectedSize}) added to cart!`, 'text-green-600', 1500);
+        }
+
+        /** * Updates the quantity of a specific cart item or removes it if quantity drops to zero.
+         */
+        window.updateQuantity = function(cartKey, delta) {
+            if (!CART[cartKey]) return;
+
+            CART[cartKey].quantity += delta;
+            
+            if (CART[cartKey].quantity <= 0) {
+                delete CART[cartKey];
+            }
+            
+            updateCartUI();
+            showMessage('Cart updated!', 'text-green-600', 1000);
+        }
+
+        // --- Utility Functions ---
+
+        /**
+         * Clears the current cart state and refreshes the UI.
+         */
+        function clearCart() {
+            CART = {};
+            totalQuantity = 0;
+            document.getElementById('customer-email').value = '';
+            
+            selectedLocationId = LOCATIONS.length > 0 ? LOCATIONS[0].id : 'wcc';
+            const locationSelect = document.getElementById('pickup-location');
+            if(locationSelect) locationSelect.value = selectedLocationId;
+            
+            currentEditingOrderId = null;
+            
+            updateCartUI();
+            renderPickupLocationDropdown();
+            showMessage('Cart cleared. Start a new order!', 'text-yellow-600', 3000);
+        }
+
+        /**
+         * Shows a temporary message in the message box.
+         */
+        function showMessage(message, colorClass = 'text-green-600', duration = 3000) {
+            const messageBox = document.getElementById('message-box');
+            messageBox.textContent = message;
+            messageBox.className = `p-3 rounded-lg text-sm transition-opacity ${colorClass}`;
+            setTimeout(() => {
+                messageBox.textContent = '';
+                messageBox.className = 'p-3 rounded-lg text-sm opacity-0 transition-opacity';
+            }, duration);
+        }
+
+        /**
+         * Resizes and compresses an image selected by the user.
+         */
+        function resizeAndCompressImage(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        const MAX_SIZE = 500;
+                        let width = img.width;
+                        let height = img.height;
+
+                        if (width > height) {
+                            if (width > MAX_SIZE) {
+                                height *= MAX_SIZE / width;
+                                width = MAX_SIZE;
+                            }
+                        } else {
+                            if (height > MAX_SIZE) {
+                                width *= MAX_SIZE / height;
+                                height = MAX_SIZE;
+                            }
+                        }
+
+                        canvas.width = width;
+                        canvas.height = height;
+
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, width, height);
+
+                        const dataURL = canvas.toDataURL('image/jpeg', 0.7);
+                        resolve(dataURL);
+                    };
+                    img.src = e.target.result;
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(file);
+            });
+        }
+
+        /**
+         * Handles image file selection in the edit modal, processing multiple images.
+         */
+        window.handleImageUpload = async function(input) { 
+            const previewContainer = document.getElementById('image-preview-container');
+            const defaultImageWarning = document.getElementById('default-image-warning');
+            previewContainer.innerHTML = '';
+            defaultImageWarning.classList.add('hidden');
+            currentBase64Images = [];
+
+            if (input.files && input.files.length > 0) {
+                const files = Array.from(input.files).slice(0, 5); // Limit to 5 files
+                
+                if (files.length === 0) return;
+                
+                const MAX_FILE_BYTES = 5 * 1024 * 1024;
+                
+                for (let i = 0; i < files.length; i++) {
+                    const file = files[i];
+                    if (file.size > MAX_FILE_BYTES) {
+                        showMessage(`File ${file.name} is too large (>5MB) and was skipped.`, 'text-red-600', 5000);
+                        continue;
+                    }
+                    
+                    try {
+                        const base64Data = await resizeAndCompressImage(file);
+                        currentBase64Images.push(base64Data);
+                        
+                        const img = document.createElement('img');
+                        img.src = base64Data;
+                        img.className = 'w-1/4 h-auto object-cover rounded-lg border border-gray-100 shadow-sm';
+                        previewContainer.appendChild(img);
+
+                    } catch (error) {
+                        console.error("Error processing image:", error);
+                        showMessage("Image processing failed for one or more files.", 'text-red-600', 5000);
+                    }
+                }
+            } else {
+                // If no new files, revert to existing product images
+                const productId = document.getElementById('product-id').value;
+                const product = PRODUCTS.find(p => p.id === productId);
+                if (product && product.base64Images && product.base64Images.length > 0) {
+                    currentBase64Images = product.base64Images;
+                    currentBase64Images.forEach(src => {
+                        const img = document.createElement('img');
+                        img.src = src;
+                        img.className = 'w-1/4 h-auto object-cover rounded-lg border border-gray-100 shadow-sm';
+                        previewContainer.appendChild(img);
+                    });
+
+                    if (isDefaultImageUrl(product.base64Images)) {
+                        defaultImageWarning.classList.remove('hidden');
+                    }
+                }
+            }
+
+            if (currentBase64Images.length > 0) {
+                 previewContainer.classList.remove('hidden');
+            } else {
+                 previewContainer.classList.add('hidden');
+            }
+        }
+        
+        // --- Image Zoom/Viewer Functions ---
+
+        /**
+         * Opens the modal viewer and sets up the image for zooming.
+         */
+        window.openImageViewer = function(productId, imageIndex) {
+            const product = PRODUCTS.find(p => p.id === productId);
+            if (!product || !product.base64Images || product.base64Images.length === 0) return;
+
+            const modal = document.getElementById('image-viewer-modal');
+            const viewerContainer = document.getElementById('zoom-image-container');
+            const viewerImage = document.getElementById('zoom-image');
+            
+            const imageSrc = product.base64Images[imageIndex];
+            
+            viewerImage.src = imageSrc;
+            viewerImage.style.transform = 'scale(1)'; // Reset zoom
+            
+            // Set up mouse events for zoom
+            viewerContainer.onmousemove = (e) => handleZoom(e, viewerContainer, viewerImage);
+            viewerContainer.onclick = (e) => { 
+                // Toggle zoom on click (simple implementation)
+                const isZoomed = viewerImage.style.transform === 'scale(2)';
+                viewerImage.style.transform = isZoomed ? 'scale(1)' : 'scale(2)';
+                viewerContainer.style.cursor = isZoomed ? 'zoom-in' : 'zoom-out';
+            };
+
+            modal.classList.remove('hidden');
+        }
+
+        /**
+         * Handles the dynamic hover zoom effect (magnifier).
+         */
+        function handleZoom(e, container, img) {
+            if (img.style.transform === 'scale(1)' || img.style.transform === '') return;
+
+            const rect = container.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+
+            const xPercent = x / rect.width;
+            const yPercent = y / rect.height;
+
+            // Calculate how much to translate the zoomed image
+            const xTranslate = (img.clientWidth * 2 - container.clientWidth) * xPercent;
+            const yTranslate = (img.clientHeight * 2 - container.clientHeight) * yPercent;
+            
+            // Apply translation, ensuring it doesn't go outside the boundaries
+            img.style.transform = `scale(2) translate(${-xTranslate / 2}px, ${-yTranslate / 2}px)`;
+        }
+
+        // --- Cart Management (UI Update) ---
+        // ... (updateCartUI remains the same) ...
+        function updateCartUI() {
+            const cartItemsContainer = document.getElementById('cart-items');
+            const subtotalEl = document.getElementById('subtotal');
+            const pickupCostEl = document.getElementById('pickup-cost-line');
+            const orderTotalEl = document.getElementById('order-total');
+            const checkoutButton = document.getElementById('place-order-btn');
+            
+            let subtotal = 0; 
+            let totalItems = 0;
+            
+            cartItemsContainer.innerHTML = '';
+            
+            if (Object.keys(CART).length === 0) {
+                 cartItemsContainer.innerHTML = `<li class="text-gray-500 text-sm">Your cart is empty.</li>`;
+            } else {
+                for (const key in CART) {
+                    const item = CART[key];
+                    
+                    const itemPrice = item.price; 
+                    const itemTotal = itemPrice * item.quantity;
+                    
+                    subtotal += itemTotal;
+                    totalItems += item.quantity;
+
+                    const fulfillmentText = item.productId.includes('-express') ? '(Express 12 days)' : '(Preorder 30 days)';
+
+                    const itemHtml = `
+                        <li class="flex justify-between items-center py-2 border-b last:border-b-0 text-sm">
+                            <div>
+                                <p class="font-medium">${item.name}</p>
+                                <p class="text-xs text-gray-500">Size: ${item.size} @ $${itemPrice.toFixed(2)} ${fulfillmentText}</p>
+                            </div>
+                            <div class="flex items-center space-x-2">
+                                <button onclick="updateQuantity('${key}', -1)" class="text-red-500 hover:text-red-700 w-6 h-6 border rounded-full text-lg leading-none">-</button>
+                                <span class="font-semibold w-4 text-center">${item.quantity}</span>
+                                <button onclick="updateQuantity('${key}', 1)" class="text-green-500 hover:text-green-700 w-6 h-6 border rounded-full text-lg leading-none">+</button>
+                            </div>
+                            <span class="font-semibold">$${itemTotal.toFixed(2)}</span>
+                        </li>
+                    `;
+                    cartItemsContainer.innerHTML += itemHtml;
+                }
+            }
+
+            totalQuantity = totalItems;
+            
+            pickupCostEl.innerHTML = totalItems > 0 ? `<div class="text-xs text-gray-500 border-t pt-2">Fulfillment time determined by item type.</div>` : '';
+
+            const orderTotal = subtotal;
+
+            // Update summary elements
+            document.getElementById('total-items').textContent = totalItems;
+            subtotalEl.textContent = `$${orderTotal.toFixed(2)}`;
+            orderTotalEl.textContent = `$${orderTotal.toFixed(2)}`;
+
+            // Enable/Disable checkout button
+            const emailInput = document.getElementById('customer-email');
+            const isEmailValid = emailInput && emailInput.checkValidity();
+            
+            if (totalItems > 0 && isEmailValid && selectedLocationId) {
+                checkoutButton.disabled = false;
+                checkoutButton.classList.remove('opacity-50', 'cursor-not-allowed');
+            } else {
+                checkoutButton.disabled = true;
+                checkoutButton.classList.add('opacity-50', 'cursor-not-allowed');
+            }
+
+            // Update Order section header
+            const orderHeader = document.getElementById('checkout-header');
+            if (currentEditingOrderId) {
+                orderHeader.textContent = `Edit Order ${currentEditingOrderId.substring(0, 8)}...`;
+            } else {
+                orderHeader.textContent = 'Finalize Order';
+            }
+        }
+
+        window.handleLocationChange = function() {
+            selectedLocationId = document.getElementById('pickup-location').value;
+            updateCartUI();
+        }
+
+        // --- Order Processing (Local Storage Write) ---
+        // ... (placeOrder remains the same) ...
+        window.placeOrder = function(event) {
+            event.preventDefault();
+            const emailInput = document.getElementById('customer-email');
+            
+            if (!emailInput.checkValidity() || totalQuantity === 0 || !selectedLocationId) {
+                 showMessage("Please ensure cart is not empty and email/location are valid.", 'text-red-600', 3000);
+                 return;
+            }
+
+            const location = LOCATIONS.find(l => l.id === selectedLocationId);
+            const locationDisplay = location ? `${location.name} (${location.address})` : null;
+
+            if (!locationDisplay) {
+                showMessage("Please select a pickup location.", 'text-red-600', 3000);
+                return;
+            }
+            
+            let finalSubtotal = 0;
+            const finalizedCartItems = Object.values(CART).map(item => {
+                finalSubtotal += item.price * item.quantity;
+                return { ...item, finalPrice: item.price };
+            });
+            
+            const orderTotal = finalSubtotal;
+
+            const newOrder = {
+                id: currentEditingOrderId || getUniqueId(),
+                customerEmail: emailInput.value.toLowerCase(),
+                cartItems: JSON.stringify(finalizedCartItems),
+                timestamp: new Date().toISOString(),
+                status: 'Pending Pickup',
+                location: locationDisplay,
+                total: orderTotal,
+                userId: userId,
+            };
+
+            const confirmationModal = document.getElementById('confirmation-modal');
+            const orderDetailsEl = document.getElementById('order-details');
+            
+            try {
+                // Update ALL_ORDERS array and save to Local Storage
+                if (currentEditingOrderId) {
+                    ALL_ORDERS = findAndUpdateData(LS_ORDERS, newOrder.id, newOrder);
+                    orderDetailsEl.textContent = `Order ${newOrder.id.substring(0, 8)}... has been UPDATED!`;
+                } else {
+                    ALL_ORDERS.push(newOrder);
+                    saveData(LS_ORDERS, ALL_ORDERS);
+                    orderDetailsEl.textContent = `Order ${newOrder.id.substring(0, 8)}... has been placed!`;
+                }
+                
+                // Show confirmation, then clear cart
+                clearCart();
+                confirmationModal.classList.remove('hidden');
+                
+            } catch (error) {
+                console.error("Error placing order:", error);
+                showMessage("Failed to place order. Check console for details.", 'text-red-600', 5000);
+            }
+        }
+
+        // --- Order Management (Client Side) ---
+        // ... (fetchOrders remains the same) ...
+        window.fetchOrders = function(event) {
+            event.preventDefault();
+            const email = document.getElementById('fetch-email-input').value.toLowerCase();
+            const ordersListEl = document.getElementById('orders-list');
+            const messageEl = document.getElementById('fetch-orders-message');
+            ordersListEl.innerHTML = '';
+            messageEl.textContent = 'Fetching orders...';
+
+            // Filter orders from local ALL_ORDERS array
+            const customerOrders = ALL_ORDERS.filter(order => order.customerEmail === email);
+            
+            if (customerOrders.length === 0) {
+                messageEl.textContent = `No pending orders found for ${email}.`;
+                return;
+            }
+
+            let ordersHtml = '';
+            customerOrders.forEach((order) => {
+                const orderId = order.id;
+                const cartItems = JSON.parse(order.cartItems);
+                
+                const itemsSummary = cartItems.map(i => `${i.quantity}x ${i.name} (${i.size})`).join('; ');
+                const pickupDetails = `Location: ${order.location}`;
+
+                ordersHtml += `
+                    <div class="p-4 border rounded-lg mb-2 bg-white">
+                        <p class="font-bold text-lg">Order ID: ${orderId.substring(0, 8)}...</p>
+                        <p class="text-sm text-gray-600">Total: $${order.total.toFixed(2)} (${order.status})</p>
+                        <p class="text-sm text-gray-600">Items: ${itemsSummary}</p>
+                        <p class="text-sm text-gray-600">${pickupDetails}</p>
+                        <button onclick="loadOrderForEdit('${orderId}', '${order.customerEmail.replace(/'/g, "\\'")}')" class="mt-2 text-sm bg-yellow-500 hover:bg-yellow-600 text-white font-semibold py-1 px-3 rounded-md transition">
+                            Edit Order
+                        </button>
+                    </div>
+                `;
+            });
+            
+            ordersListEl.innerHTML = ordersHtml;
+            messageEl.textContent = `Found ${customerOrders.length} orders for ${email}:`;
+        }
+        // ... (loadOrderForEdit remains the same) ...
+        window.loadOrderForEdit = function(orderId, email) {
+            document.getElementById('fetch-email-input').value = email;
+            
+            const order = ALL_ORDERS.find(o => o.id === orderId);
+
+            if (order) {
+                const cartItems = JSON.parse(order.cartItems);
+                
+                currentEditingOrderId = orderId;
+                CART = {};
+                totalQuantity = 0;
+                
+                cartItems.forEach(item => {
+                    const cartKey = `${item.productId}_${item.size}`;
+                    const itemPrice = getEffectivePrice(item.productId); // Recalculate price in case product prices changed
+                    
+                    CART[cartKey] = {
+                        productId: item.productId,
+                        name: item.name,
+                        price: itemPrice, 
+                        size: item.size,
+                        quantity: item.quantity,
+                    };
+                    totalQuantity += item.quantity;
+                });
+                
+                document.getElementById('customer-email').value = order.customerEmail;
+                
+                // Set selected location
+                const locationDetails = order.location.match(/\((.*?)\)/);
+                const locationAddress = locationDetails ? locationDetails[1] : LOCATIONS[0]?.address || 'WCC gym';
+                const location = LOCATIONS.find(l => l.address === locationAddress);
+                selectedLocationId = location ? location.id : LOCATIONS[0]?.id || 'wcc';
+                document.getElementById('pickup-location').value = selectedLocationId;
+
+                updateCartUI();
+                closeModal('orders-modal');
+                showMessage(`Order ${orderId.substring(0, 8)}... loaded into cart for editing.`, 'text-blue-600', 5000);
+
+            } else {
+                showMessage("Error loading order. It may have been deleted.", 'text-red-600', 5000);
+            }
+        }
+        
+        // --- Owner Mode Functions (Local Storage Write) ---
+
+        function openEditModal(productId) { 
+            const modal = document.getElementById('edit-modal');
+            const titleEl = document.getElementById('edit-modal-title');
+            const form = document.getElementById('edit-product-form');
+            const previewContainer = document.getElementById('image-preview-container');
+            const defaultImageWarning = document.getElementById('default-image-warning');
+            
+            form.reset();
+            currentBase64Images = []; // Reset image array
+            previewContainer.innerHTML = '';
+            previewContainer.classList.add('hidden');
+            defaultImageWarning.classList.add('hidden');
+
+            const product = PRODUCTS.find(p => p.id === productId);
+
+            if (product) {
+                titleEl.textContent = `Edit: ${product.name}`;
+                document.getElementById('product-id').value = product.id;
+                document.getElementById('product-name').value = product.name;
+                document.getElementById('product-price').value = product.price;
+                document.getElementById('product-description').value = product.description;
+                document.getElementById('product-sizes').value = (product.sizes || []).join(', ');
+
+                if (product.base64Images && product.base64Images.length > 0) {
+                    currentBase64Images = product.base64Images;
+                    currentBase64Images.forEach(src => {
+                        const img = document.createElement('img');
+                        img.src = src;
+                        img.className = 'w-1/4 h-auto object-cover rounded-lg border border-gray-100 shadow-sm';
+                        previewContainer.appendChild(img);
+                    });
+                    previewContainer.classList.remove('hidden');
+
+                    if (isDefaultImageUrl(product.base64Images)) {
+                        defaultImageWarning.classList.remove('hidden');
+                    }
+                }
+            } else {
+                titleEl.textContent = 'Add New Product';
+                document.getElementById('product-id').value = getUniqueId();
+                document.getElementById('product-price').value = EXPRESS_PRICE;
+            }
+
+            modal.classList.remove('hidden');
+        }
+
+        window.saveProduct = function(event) {
+            event.preventDefault();
+            
+            const id = document.getElementById('product-id').value;
+            const name = document.getElementById('product-name').value;
+            const priceInput = parseFloat(document.getElementById('product-price').value);
+            const description = document.getElementById('product-description').value;
+            const sizesStr = document.getElementById('product-sizes').value;
+            
+            const sizes = sizesStr.split(',').map(s => s.trim()).filter(s => s.length > 0);
+            
+            const productData = {
+                name,
+                price: priceInput,
+                description,
+                sizes,
+                base64Images: currentBase64Images, // Save the array of images
+                id
+            };
+
+            try {
+                PRODUCTS = findAndUpdateData(LS_PRODUCTS, id, productData);
+                showMessage(`${name} saved successfully!`);
+                closeModal('edit-modal');
+                renderProductList(); // Manual UI refresh
+            } catch (error) {
+                console.error("Error saving product:", error);
+                showMessage("Error saving product. Check console for details.", 'text-red-600', 5000);
+            }
+        }
+        
+        window.deleteProduct = function(productId) {
+             const product = PRODUCTS.find(p => p.id === productId);
+             if (!confirm(`Are you sure you want to delete ${product.name}? This action cannot be undone.`)) {
+                 return;
+             }
+             try {
+                PRODUCTS = findAndDeleteData(LS_PRODUCTS, productId);
+                showMessage(`${product.name} deleted successfully!`);
+                renderProductList(); // Manual UI refresh
+             } catch (error) {
+                console.error("Error deleting product:", error);
+                showMessage("Failed to delete product.", 'text-red-600', 5000);
+             }
+        }
+
+        window.saveLocations = function() {
+            const locationsText = document.getElementById('locations-textarea').value;
+            const newLocations = locationsText.split('\n')
+                .map(line => line.trim())
+                .filter(line => line.includes('|'))
+                .map(line => {
+                    const [name, address] = line.split('|').map(s => s.trim());
+                    return { id: name.toLowerCase().replace(/\s/g, '-'), name, address };
+                });
+            
+            if (newLocations.length === 0) {
+                showMessage("No valid locations found. Please use 'Name | Address' format.", 'text-red-600');
+                return;
+            }
+
+            try {
+                saveData(LS_LOCATIONS, newLocations);
+                LOCATIONS = newLocations; // Update global state
+                showMessage("Pickup locations saved successfully!");
+                renderPickupLocationDropdown(); // Manual UI refresh
+                renderOwnerPanel(); // Update textarea
+            } catch (error) {
+                console.error("Error saving locations:", error);
+                showMessage("Failed to save locations.", 'text-red-600', 5000);
+            }
+        }
+        
+        window.toggleOwnerMode = function() {
+            isOwnerMode = !isOwnerMode;
+            document.getElementById('owner-panel').classList.toggle('hidden', !isOwnerMode);
+            document.getElementById('toggle-owner-btn').textContent = isOwnerMode ? 'Exit Owner Mode' : 'Enter Owner Mode';
+            document.getElementById('owner-login').classList.add('hidden');
+            document.getElementById('owner-password').value = '';
+            renderProductList();
+
+            if (isOwnerMode) {
+                 renderOwnerOrdersList(); // Render orders
+            } else {
+                document.getElementById('owner-orders-list').innerHTML = `<p class="text-center text-gray-500 py-4">Orders only visible in Owner Mode.</p>`;
+            }
+        }
+
+        window.ownerLogin = function(event) {
+            event.preventDefault();
+            const password = document.getElementById('owner-password').value;
+            if (password === OWNER_PASSWORD) {
+                isOwnerMode = true;
+                document.getElementById('owner-login').classList.add('hidden');
+                document.getElementById('owner-panel').classList.remove('hidden');
+                document.getElementById('toggle-owner-btn').textContent = 'Exit Owner Mode';
+                renderProductList();
+                renderOwnerPanel();
+                renderOwnerOrdersList(); 
+                showMessage("Owner Mode Activated.", 'text-purple-600');
+            } else {
+                showMessage("Incorrect Owner Password.", 'text-red-600');
+            }
+        }
+
+        /**
+         * Renders the list of orders for the owner dashboard (Local Storage Fetch).
+         */
+        function renderOwnerOrdersList() {
+            const container = document.getElementById('owner-orders-list');
+            if (!container) return; 
+            
+            // Reload orders from Local Storage immediately
+            ALL_ORDERS = loadData(LS_ORDERS);
+
+            if (ALL_ORDERS.length === 0) {
+                container.innerHTML = `<p class="text-center text-gray-500 py-4">No pending orders found yet.</p>`;
+                return;
+            }
+            
+            // Sort by timestamp newest first
+            const sortedOrders = ALL_ORDERS.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+            
+            container.innerHTML = sortedOrders.map(order => {
+                const orderId = order.id;
+                const cartItems = JSON.parse(order.cartItems || '[]');
+                
+                const itemsSummary = cartItems.map(i => {
+                    const fulfillment = i.productId.includes('-express') ? 'Express (12 days)' : 'Preorder (30 days)';
+                    return `${i.quantity}x ${i.name.replace('Cargo Pants', '').trim()} (${i.size})`;
+                }).join('; ');
+                
+                const formattedDate = new Date(order.timestamp).toLocaleString();
+
+                return `
+                    <div class="p-4 border rounded-lg bg-white mb-3">
+                        <div class="flex justify-between items-start mb-2">
+                            <div>
+                                <p class="font-bold text-lg text-indigo-700">Order ID: ${orderId.substring(0, 8)}...</p>
+                                <p class="text-sm text-gray-600">Customer: ${order.customerEmail}</p>
+                            </div>
+                            <span class="text-xs font-semibold px-3 py-1 rounded-full bg-yellow-200 text-yellow-800">${order.status}</span>
+                        </div>
+                        <p class="text-sm">Total: <span class="font-bold">$${order.total.toFixed(2)}</span> | Pickup: ${order.location}</p>
+                        <p class="text-xs text-gray-500 mb-2">Items: ${itemsSummary}</p>
+                        <p class="text-xs text-gray-400">Placed: ${formattedDate}</p>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // --- Order Export Function (CSV) ---
+
+        /**
+         * Converts ALL_ORDERS array to CSV format and prompts a download.
+         * Orders items are flattened into separate columns for Excel compatibility.
+         */
+        window.exportOrdersToCSV = function() {
+            if (ALL_ORDERS.length === 0) {
+                showMessage("No orders to export.", 'text-yellow-600', 3000);
+                return;
+            }
+
+            // 1. Define CSV Headers
+            const headers = [
+                "Order ID", "Customer Email", "Order Total", "Status", 
+                "Pickup Location", "Timestamp", "Total Items", "Items Details"
+            ];
+            
+            let csvContent = headers.join(",") + "\n";
+            
+            // 2. Iterate through orders and format data
+            ALL_ORDERS.forEach(order => {
+                const orderId = order.id.substring(0, 8); // Short ID for easy reading
+                const customerEmail = order.customerEmail;
+                const total = order.total.toFixed(2);
+                const status = order.status;
+                // Remove commas from location to prevent unintended CSV column split
+                const location = order.location.replace(/,/g, ''); 
+                const timestamp = new Date(order.timestamp).toLocaleString();
+                
+                let totalItems = 0;
+                let itemsDetail = [];
+                
+                try {
+                    const cartItems = JSON.parse(order.cartItems || '[]');
+                    cartItems.forEach(item => {
+                        totalItems += item.quantity;
+                        // Format: Qty x Product Name (Size) @ $Price
+                        const detail = `${item.quantity}x ${item.name} (${item.size}) @ $${item.price.toFixed(2)}`;
+                        itemsDetail.push(detail);
+                    });
+                } catch (e) {
+                    itemsDetail.push('Error parsing items');
+                }
+                
+                // Quote itemsDetail and replace inner quotes (if any)
+                // This ensures the detailed string stays within one cell in Excel
+                const itemsDetailStr = `"${itemsDetail.join('; ').replace(/"/g, '""')}"`;
+
+                const row = [
+                    orderId, 
+                    customerEmail, 
+                    total, 
+                    status, 
+                    location, 
+                    timestamp, 
+                    totalItems, 
+                    itemsDetailStr
+                ];
+                
+                csvContent += row.join(",") + "\n";
+            });
+
+            // 3. Create Blob and trigger download
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement("a");
+            
+            if (link.download !== undefined) { 
+                const url = URL.createObjectURL(blob);
+                link.setAttribute("href", url);
+                link.setAttribute("download", `orders_export_${new Date().toISOString().substring(0, 10)}.csv`);
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                showMessage("Orders exported successfully!", 'text-blue-600', 3000);
+            } else {
+                showMessage("Your browser does not support automatic downloads.", 'text-red-600', 5000);
+            }
+        }
+
+        // --- Rendering (Client Mode) ---
+
+        /**
+         * Renders the list of products onto the storefront.
+         */
+        function renderProductList() {
+            const container = document.getElementById('product-list');
+            container.innerHTML = PRODUCTS.map(product => {
+                const fulfillmentText = product.id.includes('-express') ? 'Express (12 days)' : 'Preorder (30 days)';
+                
+                // Use the array of images
+                const images = product.base64Images || [];
+                const mainImageSource = images[0] || 'https://placehold.co/500x300/e0e0e0/333?text=Image+Missing';
+                const hasMultipleImages = images.length > 1;
+
+                // Function to change the main image on the product card
+                window.changeMainImage = function(productId, src) {
+                    const mainImgEl = document.getElementById(`main-img-${productId}`);
+                    if (mainImgEl) {
+                        mainImgEl.src = src;
+                    }
+                };
+
+                return `
+                <div class="product-card bg-white p-4 rounded-xl shadow-lg flex flex-col sm:flex-row space-y-4 sm:space-y-0 sm:space-x-6">
+                    <div class="flex-shrink-0 w-full sm:w-1/3 relative">
+                        <img id="main-img-${product.id}" 
+                            src="${mainImageSource}" 
+                            alt="${product.name}" 
+                            class="w-full h-48 object-cover rounded-lg border border-gray-100 mb-2 cursor-pointer transition hover:opacity-90" 
+                            onclick="openImageViewer('${product.id}', 0)"
+                            onerror="this.onerror=null;this.src='https://placehold.co/500x300/e0e0e0/333?text=Image+Missing';"
+                        />
+                        
+                        ${hasMultipleImages ? `
+                            <div class="flex space-x-2 overflow-x-auto pb-1">
+                                ${images.map((src, index) => `
+                                    <img src="${src}" 
+                                        alt="${product.name} thumbnail ${index + 1}"
+                                        class="w-10 h-10 object-cover rounded-md border cursor-pointer hover:border-indigo-500 transition"
+                                        onclick="changeMainImage('${product.id}', '${src}')"
+                                    />
+                                `).join('')}
+                            </div>
+                        ` : ''}
+
+                        ${isOwnerMode ? `
+                            <div class="absolute top-2 right-2 space-x-2">
+                                <button onclick="openEditModal('${product.id}')" class="text-sm bg-purple-500 hover:bg-purple-600 text-white font-semibold py-1 px-3 rounded-full transition shadow-md">
+                                    Edit Product
+                                </button>
+                                <button onclick="deleteProduct('${product.id}')" class="text-sm bg-red-500 hover:bg-red-600 text-white font-semibold py-1 px-3 rounded-full transition shadow-md">
+                                    <svg class="w-4 h-4 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                                </button>
+                            </div>
+                        ` : ''}
+                    </div>
+
+                    <div class="flex-grow">
+                        <h3 class="text-2xl font-bold text-gray-800">${product.name}</h3>
+                        <p class="text-xl font-semibold text-indigo-600 mb-3">$${product.price.toFixed(2)} <span class="text-sm text-gray-500">(${fulfillmentText})</span></p>
+                        <p class="text-gray-600 mb-4 text-sm">${product.description}</p>
+                        
+                        <div class="flex items-center space-x-4">
+                            <select id="size-select-${product.id}" class="p-2 border rounded-lg text-sm bg-white">
+                                <option value="" disabled selected>Select Size</option>
+                                ${product.sizes.map(size => `<option value="${size}">${size}</option>`).join('')}
+                            </select>
+                            
+                            <button onclick="addToCart('${product.id}')" class="btn-primary bg-indigo-500 text-white font-semibold py-2 px-4 rounded-lg text-sm disabled:opacity-50 transition">
+                                Add to Cart
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+            }).join('');
+
+            const ownerWarningEl = document.getElementById('owner-image-warning');
+            const hasDefaultImages = PRODUCTS.some(p => isDefaultImageUrl(p.base64Images || []));
+            if (isOwnerMode && hasDefaultImages) {
+                ownerWarningEl.classList.remove('hidden');
+            } else {
+                ownerWarningEl.classList.add('hidden');
+            }
+        }
+
+        /**
+         * Renders the pickup location dropdown.
+         */
+        function renderPickupLocationDropdown() {
+            const dropdown = document.getElementById('pickup-location');
+            if (dropdown) {
+                const currentSelectedId = selectedLocationId;
+                dropdown.innerHTML = '';
+                LOCATIONS.forEach(loc => {
+                    const option = document.createElement('option');
+                    option.value = loc.id;
+                    option.textContent = `${loc.name} (${loc.address})`;
+                    if (loc.id === currentSelectedId || (LOCATIONS.length > 0 && loc.id === 'wcc' && !currentSelectedId)) {
+                        option.selected = true;
+                        selectedLocationId = loc.id;
+                    }
+                    dropdown.appendChild(option);
+                });
+                
+                if (LOCATIONS.length > 0 && !LOCATIONS.find(l => l.id === selectedLocationId)) {
+                     selectedLocationId = LOCATIONS[0].id;
+                     if(dropdown.options.length > 0) dropdown.options[0].selected = true;
+                }
+            }
+        }
+
+        /**
+         * Renders the owner management panel for locations.
+         */
+        function renderOwnerPanel() {
+            const locationsTextarea = document.getElementById('locations-textarea');
+            if (locationsTextarea) {
+                locationsTextarea.value = LOCATIONS.map(loc => `${loc.name} | ${loc.address}`).join('\n');
+            }
+        }
+        
+        window.closeModal = function(id) {
+            document.getElementById(id).classList.add('hidden');
+            if (id === 'edit-modal') {
+                currentBase64Images = [];
+            }
+        }
+        window.openOrdersModal = function() {
+            document.getElementById('orders-modal').classList.remove('hidden');
+            document.getElementById('orders-list').innerHTML = '';
+            document.getElementById('fetch-orders-message').textContent = 'Enter your email to retrieve your pending orders.';
+        }
+        
+        // --- Initialization and Local Data Loading ---
+
+        /**
+         * Initializes user ID and loads/seeds all application data from Local Storage.
+         */
+        function initLocalData() {
+            // 1. Setup User ID
+            let storedUserId = localStorage.getItem(LS_USER_ID);
+            if (!storedUserId) {
+                storedUserId = getUniqueId();
+                localStorage.setItem(LS_USER_ID, storedUserId);
+            }
+            userId = storedUserId;
+            
+            // 2. Load Products
+            PRODUCTS = loadData(LS_PRODUCTS);
+            if (PRODUCTS.length === 0) {
+                PRODUCTS = INITIAL_PRODUCTS_SEED;
+                saveData(LS_PRODUCTS, PRODUCTS);
+                console.log('Products seeded to Local Storage.');
+            } else {
+                // Compatibility layer: Convert old single-image products to array format
+                PRODUCTS = PRODUCTS.map(p => {
+                    if (typeof p.base64Image === 'string' && !p.base64Images) {
+                        p.base64Images = [p.base64Image];
+                        delete p.base64Image;
+                    } else if (!p.base64Images) {
+                        p.base64Images = [];
+                    }
+                    return p;
+                });
+                saveData(LS_PRODUCTS, PRODUCTS);
+            }
+            
+            // 3. Load Locations
+            LOCATIONS = loadData(LS_LOCATIONS);
+            if (LOCATIONS.length === 0) {
+                LOCATIONS = LOCATION_SEED;
+                saveData(LS_LOCATIONS, LOCATIONS);
+                console.log('Locations seeded to Local Storage.');
+            }
+            
+            // 4. Load Orders
+            ALL_ORDERS = loadData(LS_ORDERS);
+
+            // 5. Initial Render
+            renderProductList();
+            renderPickupLocationDropdown();
+            updateCartUI();
+
+            // Update User ID display in footer
+            const userIdEl = document.querySelector('.main-grid .text-purple-700');
+            if (userIdEl) userIdEl.textContent = userId;
+        }
+
+        function setupApp() {
+            // Expose utility functions globally for use in inline HTML handlers
+            window.toggleOwnerMode = toggleOwnerMode;
+            window.ownerLogin = ownerLogin;
+            window.openEditModal = openEditModal; 
+            window.saveProduct = saveProduct;
+            window.deleteProduct = deleteProduct;
+            window.saveLocations = saveLocations;
+            // window.addToCart, window.updateQuantity are defined globally above
+            window.updateCartUI = updateCartUI; 
+            window.placeOrder = placeOrder;
+            window.closeModal = closeModal;
+            window.openOrdersModal = openOrdersModal;
+            window.fetchOrders = fetchOrders;
+            window.loadOrderForEdit = loadOrderForEdit;
+            window.handleLocationChange = handleLocationChange;
+            // window.handleImageUpload is redefined and exposed above
+            window.exportOrdersToCSV = exportOrdersToCSV; 
+            window.openImageViewer = openImageViewer; // New viewer function
+
+            // Final Initialization
+            initLocalData();
+        }
+
+        window.onload = setupApp;
+
+    </script>
+</head>
+<body class="min-h-screen">
+    
+    <header class="bg-white shadow-md sticky top-0 z-10">
+        <div class="max-w-7xl mx-auto p-4 flex justify-between items-center">
+            <h1 class="text-3xl font-extrabold text-indigo-600">The Pickup Spot</h1>
+            <div class="flex items-center space-x-4">
+                <button id="toggle-owner-btn" onclick="document.getElementById('owner-login').classList.toggle('hidden')" class="text-sm bg-gray-200 hover:bg-gray-300 text-gray-800 font-semibold py-2 px-4 rounded-lg transition">
+                    Enter Owner Mode
+                </button>
+                <button onclick="openOrdersModal()" class="text-sm bg-indigo-500 hover:bg-indigo-600 text-white font-semibold py-2 px-4 rounded-lg transition">
+                    View My Orders
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto p-4 md:p-8">
+        
+        <div id="owner-login" class="hidden bg-white p-6 rounded-xl shadow-xl mb-8 max-w-sm mx-auto">
+            <form onsubmit="ownerLogin(event)">
+                <h2 class="text-xl font-bold mb-4">Owner Login</h2>
+                <input type="password" id="owner-password" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-purple-500 focus:border-purple-500 transition duration-150" placeholder="Enter Password" required>
+                <button type="submit" class="mt-4 w-full btn-primary bg-purple-600 text-white py-2 rounded-lg font-semibold">
+                    Login
+                </button>
+            </form>
+        </div>
+
+        <div id="owner-panel" class="hidden bg-purple-50 p-6 rounded-xl shadow-xl mb-8 space-y-6">
+            <h2 class="text-2xl font-bold text-purple-700 flex justify-between items-center">
+                Owner Management Panel
+                <button onclick="toggleOwnerMode()" class="text-sm bg-purple-600 hover:bg-purple-700 text-white font-semibold py-2 px-4 rounded-lg transition">
+                    Exit Owner Mode
+                </button>
+            </h2>
+
+            <div id="owner-image-warning" class="hidden bg-yellow-100 border-l-4 border-yellow-500 text-yellow-700 p-4 rounded-lg" role="alert">
+                <p class="font-bold">Action Required: Default Images in Use!</p>
+                <p class="text-sm">The current images are default external URLs. Please upload custom images via the "Edit Product" modal to ensure reliable display and persistence.</p>
+            </div>
+
+            <div class="flex space-x-4">
+                <button onclick="openEditModal(null)" class="btn-primary bg-green-500 text-white py-2 px-4 rounded-lg font-semibold w-1/2">
+                    + Add New Product
+                </button>
+                <button onclick="document.getElementById('location-management').classList.toggle('hidden')" class="bg-purple-200 hover:bg-purple-300 text-purple-800 py-2 px-4 rounded-lg font-semibold w-1/2 transition">
+                    Manage Pickup Locations
+                </button>
+            </div>
+
+            <div id="location-management" class="hidden border border-purple-300 p-4 rounded-lg bg-white space-y-3">
+                <h3 class="text-xl font-semibold">Edit Pickup Locations</h3>
+                <p class="text-sm text-gray-600">Enter locations one per line in the format: <code>Name | Address</code></p>
+                <textarea id="locations-textarea" rows="4" class="w-full p-2 border border-gray-300 rounded-lg font-mono text-sm"></textarea>
+                <button onclick="saveLocations()" class="w-full btn-primary bg-indigo-500 text-white py-2 rounded-lg font-semibold">
+                    Save Locations
+                </button>
+            </div>
+            
+            <div id="owner-orders-dashboard" class="border border-purple-300 p-4 rounded-lg bg-white space-y-3">
+                <h3 class="text-xl font-semibold text-purple-700">All Pending Orders (Local)</h3>
+                
+                <button onclick="exportOrdersToCSV()" class="w-full btn-primary bg-blue-500 hover:bg-blue-600 text-white py-2 rounded-lg font-semibold mb-3 transition">
+                    Export Orders to Excel (.csv)
+                </button>
+                
+                <div id="owner-orders-list" class="order-list-container">
+                    <p class="text-center text-gray-500 py-4">Orders only visible in Owner Mode.</p>
+                </div>
+            </div>
+        </div>
+
+        <div id="message-box" class="p-3 rounded-lg text-sm opacity-0 transition-opacity mb-6 text-center"></div>
+
+        <div class="main-grid">
+            <section>
+                <h2 class="text-3xl font-bold text-gray-800 mb-6 border-b pb-2">Available Towel Pants</h2>
+                <div id="product-list" class="space-y-6">
+                    <p class="text-center text-gray-500">Loading products...</p>
+                </div>
+            </section>
+
+            <aside class="space-y-8 sticky top-20">
+                
+                <div class="cart-summary bg-white p-6 rounded-xl shadow-lg">
+                    <h2 class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">Your Cart</h2>
+                    <ul id="cart-items" class="space-y-2 mb-4">
+                        <li class="text-gray-500 text-sm">Your cart is empty.</li>
+                    </ul>
+
+                    <div class="border-t pt-4 space-y-2 text-gray-700">
+                        <p class="flex justify-between">
+                            <span>Items</span>
+                            <span id="total-items" class="font-semibold">0</span>
+                        </p>
+                        <p class="flex justify-between">
+                            <span>Subtotal / Total</span>
+                            <span id="subtotal" class="font-semibold">$0.00</span>
+                        </p>
+                        <div id="pickup-cost-line" class="text-green-700">
+                            </div>
+                        <p class="flex justify-between text-xl font-bold text-indigo-600 border-t pt-2">
+                            <span>Order Total</span>
+                            <span id="order-total">$0.00</span>
+                        </p>
+                    </div>
+                </div>
+
+                <div class="checkout-section bg-white p-6 rounded-xl shadow-lg">
+                    <h2 id="checkout-header" class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">Finalize Order</h2>
+                    <form onsubmit="placeOrder(event)" id="checkout-form" class="space-y-4">
+                        <div class="space-y-2">
+                            <label for="customer-email" class="block text-sm font-medium text-gray-700">Your Email (for order tracking)</label>
+                            <input type="email" id="customer-email" required onchange="updateCartUI()" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 transition duration-150" placeholder="your@email.com">
+                        </div>
+
+                        <div class="space-y-2">
+                            <label for="pickup-location" class="block text-sm font-medium text-gray-700">Select Pickup Location</label>
+                            <select id="pickup-location" onchange="handleLocationChange()" class="w-full p-3 border border-gray-300 rounded-lg bg-white focus:ring-indigo-500 focus:border-indigo-500 transition duration-150" required>
+                                </select>
+                        </div>
+                        
+                        <p class="text-sm text-gray-500 pt-2">Note: Fulfillment time is determined by the specific item chosen (Express 12 days or Preorder 30 days).</p>
+
+                        <button id="place-order-btn" type="submit" disabled class="w-full btn-primary bg-indigo-600 text-white py-3 rounded-xl font-bold text-lg opacity-50 cursor-not-allowed">
+                            Place Order (Payment Due at Pickup)
+                        </button>
+                    </form>
+                </div>
+
+                <div class="text-center text-sm text-gray-500 pt-4">
+                    <p>Your unique identifier: <span class="font-mono text-xs text-purple-700">${userId || 'Loading...'}</span></p>
+                </div>
+            </aside>
+        </div>
+    </main>
+
+    <div id="edit-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden z-20 overflow-y-auto">
+        <div class="flex items-start justify-center min-h-screen pt-12 px-4">
+            <div class="bg-white rounded-xl shadow-2xl w-full max-w-xl my-8 p-6 transform transition-all">
+                <div class="flex justify-between items-center border-b pb-3 mb-4">
+                    <h3 id="edit-modal-title" class="text-2xl font-bold text-gray-800">Edit Product</h3>
+                    <button onclick="closeModal('edit-modal')" class="text-gray-400 hover:text-gray-600">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                </div>
+                
+                <form id="edit-product-form" onsubmit="saveProduct(event)" class="space-y-4">
+                    <input type="hidden" id="product-id">
+
+                    <div class="space-y-2">
+                        <label for="product-upload-image" class="block text-sm font-medium text-gray-700">Product Images (Max 5 files, 500x500 recommended)</label>
+                        <input type="file" id="product-upload-image" accept="image/*" multiple onchange="handleImageUpload(this)" class="w-full p-2 border border-gray-300 rounded-lg bg-white text-sm">
+                        
+                        <div id="image-preview-container" class="hidden flex space-x-2 mt-2">
+                            </div>
+                        
+                        <div id="default-image-warning" class="hidden text-xs text-yellow-700 bg-yellow-100 p-2 rounded-lg">
+                            This product is currently using a default image. Uploading a custom image(s) will overwrite it.
+                        </div>
+                    </div>
+
+                    <div class="space-y-2">
+                        <label for="product-name" class="block text-sm font-medium text-gray-700">Product Name</label>
+                        <input type="text" id="product-name" required class="w-full p-3 border border-gray-300 rounded-lg" placeholder="e.g., Navy Cargo Pants (Express 12 days)">
+                    </div>
+                    
+                    <div class="space-y-2">
+                        <label for="product-price" class="block text-sm font-medium text-gray-700">Base Price (e.g., 32.00 or 28.00)</label>
+                        <input type="number" id="product-price" required min="0.01" step="0.01" class="w-full p-3 border border-gray-300 rounded-lg" placeholder="32.00">
+                        <p class="text-xs text-gray-500">Note: The price set here should be the final price for this product variant ($32.00 for Express, $28.00 for Preorder).</p>
+                    </div>
+
+                    <div class="space-y-2">
+                        <label for="product-description" class="block text-sm font-medium text-gray-700">Description</label>
+                        <textarea id="product-description" rows="2" required class="w-full p-3 border border-gray-300 rounded-lg" placeholder="A short description of the product."></textarea>
+                    </div>
+                    
+                    <div class="space-y-2">
+                        <label for="product-sizes" class="block text-sm font-medium text-gray-700">Available Sizes (Comma separated)</label>
+                        <input type="text" id="product-sizes" required class="w-full p-3 border border-gray-300 rounded-lg" placeholder="S, M, L, XL">
+                    </div>
+
+                    <button type="submit" class="w-full btn-primary bg-indigo-600 text-white py-3 rounded-lg font-bold text-lg">
+                        Save Changes
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div id="confirmation-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden z-20">
+        <div class="flex items-center justify-center min-h-screen px-4">
+            <div class="bg-white rounded-xl shadow-2xl w-full max-w-sm p-6 text-center transform transition-all">
+                <div class="text-green-500 mb-4">
+                    <svg class="w-16 h-16 mx-auto" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                </div>
+                <h3 class="text-xl font-bold mb-2">Order Placed!</h3>
+                <p id="order-details" class="text-gray-600 text-sm mb-4">Your order has been reserved. You will receive a confirmation email soon.</p>
+                <button onclick="closeModal('confirmation-modal')" class="btn-primary bg-indigo-600 text-white py-2 px-4 rounded-lg font-semibold">
+                    Continue Shopping
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div id="orders-modal" class="fixed inset-0 bg-gray-900 bg-opacity-75 hidden z-20 overflow-y-auto">
+        <div class="flex items-start justify-center min-h-screen pt-12 px-4">
+            <div class="bg-gray-100 rounded-xl shadow-2xl w-full max-w-2xl my-8 p-6 transform transition-all">
+                <div class="flex justify-between items-center border-b pb-3 mb-4">
+                    <h3 class="text-2xl font-bold text-gray-800">Your Pending Orders</h3>
+                    <button onclick="closeModal('orders-modal')" class="text-gray-400 hover:text-gray-600">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                </div>
+                
+                <form onsubmit="fetchOrders(event)" class="mb-4 flex space-x-2">
+                    <input type="email" id="fetch-email-input" required class="flex-grow p-3 border border-gray-300 rounded-lg" placeholder="Enter your order tracking email">
+                    <button type="submit" class="btn-primary bg-indigo-500 text-white py-2 px-4 rounded-lg font-semibold">
+                        Fetch Orders
+                    </button>
+                </form>
+
+                <p id="fetch-orders-message" class="text-sm text-center mb-4 text-gray-600">Enter your email to retrieve your pending orders.</p>
+                
+                <div id="orders-list" class="order-list-container space-y-3">
+                    </div>
+            </div>
+        </div>
+    </div>
+    
+    <div id="image-viewer-modal" class="fixed inset-0 bg-gray-900 bg-opacity-95 hidden z-30">
+        <div class="flex items-center justify-center min-h-screen p-4">
+            <div class="w-full max-w-2xl h-96 relative">
+                
+                <button onclick="closeModal('image-viewer-modal')" class="absolute top-0 right-0 m-4 text-white hover:text-gray-300 z-50">
+                    <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+                
+                <div class="absolute bottom-0 left-1/2 transform -translate-x-1/2 mb-4 text-white text-xs bg-black bg-opacity-50 p-2 rounded-lg">
+                    Click to Zoom In/Out | Hover to Magnify
+                </div>
+
+                <div id="zoom-image-container" class="zoom-image-container w-full h-full rounded-xl shadow-2xl relative">
+                    <img id="zoom-image" class="w-full h-full object-contain absolute top-0 left-0" src="" alt="Zoomable Product Image">
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

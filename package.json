@@ -1,0 +1,11 @@
+{
+  "scripts": {
+    "start": "serve -s public",
+    "build": "firebase dataconnect:sdk:generate"
+  },
+  "dependencies": {
+    "@dataconnect/generated": "file:src/dataconnect-generated",
+    "firebase": "^12.5.0",
+    "serve": "^14.2.3"
+  }
+}

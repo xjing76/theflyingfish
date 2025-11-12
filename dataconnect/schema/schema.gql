@@ -1,0 +1,46 @@
+type User @table {
+  email: String!
+  role: String!
+  name: String
+  passwordHash: String
+}
+
+type Business @table {
+  name: String!
+  description: String!
+  owner: User!
+  phoneNumber: String
+  websiteUrl: String
+}
+
+type Product @table {
+  name: String!
+  price: Float!
+  business: Business!
+  description: String
+  imageUrl: String
+  inventoryCount: Int
+}
+
+type PickupLocation @table {
+  name: String!
+  address: String!
+  business: Business!
+  notes: String
+}
+
+type Order @table {
+  customerEmail: String!
+  business: Business!
+  status: String!
+  orderDate: Timestamp!
+  customer: User
+  pickupLocation: PickupLocation
+}
+
+type OrderItem @table {
+  order: Order!
+  product: Product!
+  quantity: Int!
+  priceAtOrder: Float!
+}
